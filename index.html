@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>TITAN CRYSTAL | Vercel Edition</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { margin: 0; background: #050505; overflow: hidden; font-family: 'Segoe UI', sans-serif; touch-action: none; }
+        
+        /* HUD PANEL */
+        #panel {
+            position: absolute; left: 0; top: 0; bottom: 0; width: 320px;
+            background: rgba(10, 10, 12, 0.95);
+            border-right: 1px solid #333;
+            padding: 20px; display: flex; flex-direction: column; color: white;
+            z-index: 100; backdrop-filter: blur(10px);
+            transition: transform 0.3s;
+        }
+
+        /* MOBILE TOGGLE */
+        #mobile-toggle { display: none; }
+        @media (max-width: 800px) {
+            #panel { transform: translateX(-100%); width: 100%; }
+            #panel.open { transform: translateX(0); }
+            #mobile-toggle { 
+                display: block; position: absolute; top: 10px; left: 10px; z-index: 200;
+                background: #00ff88; border: none; padding: 10px; border-radius: 4px; font-weight: bold;
+            }
+        }
+
+        h1 { margin: 0 0 20px 0; color: #00eeff; font-size: 20px; letter-spacing: 3px; font-weight: 700; }
+
+        /* INSTRUCTION CARDS */
+        .card {
+            background: #151515; border: 1px solid #333; padding: 15px;
+            margin-bottom: 12px; border-radius: 6px; opacity: 0.5;
+            transition: all 0.2s ease-in-out; position: relative;
+        }
+        .card.active {
+            opacity: 1; border-color: #00eeff; background: #1a252a;
+            box-shadow: 0 0 15px rgba(0, 238, 255, 0.15); transform: scale(1.02);
+        }
+        .card.active-r {
+            opacity: 1; border-color: #ff0055; background: #2a1a20;
+            box-shadow: 0 0 15px rgba(255, 0, 85, 0.15); transform: scale(1.02);
+        }
+
+        .title { font-size: 13px; font-weight: bold; color: #fff; margin-bottom: 4px; text-transform: uppercase; }
+        .desc { font-size: 12px; color: #888; line-height: 1.4; }
+        
+        /* METRICS */
+        .metrics { margin-top: auto; font-size: 11px; color: #444; font-family: monospace; }
+        #blk-cnt { color: #fff; font-weight: bold; font-size: 14px; }
+
+        /* CAMERA BOX */
+        #cam-box {
+            margin-top: 15px; border: 1px solid #333; height: 180px; background: #000;
+            border-radius: 4px; overflow: hidden; opacity: 0.8;
+        }
+        #debug { width: 100%; height: 100%; transform: scaleX(-1); }
+        #hidden-vid { display: none; }
+
+        /* CANVAS */
+        #c { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 0; }
+
+        /* RESET BUTTON */
+        #btn-clr {
+            width: 100%; padding: 12px; margin-top: 10px;
+            background: #2a0a0a; color: #ff5555; border: 1px solid #ff5555;
+            cursor: pointer; font-weight: bold; border-radius: 4px; transition: 0.2s;
+        }
+        #btn-clr:hover { background: #ff5555; color: white; }
+
+        /* START BUTTON OVERLAY */
+        #start-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); z-index: 500;
+            display: flex; align-items: center; justify-content: center;
+        }
+        #btn-start {
+            padding: 20px 40px; font-size: 20px; background: #00ff88; border: none;
+            border-radius: 8px; cursor: pointer; font-weight: bold;
+            box-shadow: 0 0 20px rgba(0,255,136,0.5);
+        }
+    </style>
+</head>
+<body>
+
+    <button id="mobile-toggle" onclick="document.getElementById('panel').classList.toggle('open')">MENU</button>
+
+    <div id="start-overlay">
+        <button id="btn-start" onclick="initApp()">START TITAN ENGINE</button>
+    </div>
+
+    <div id="panel">
+        <h1>TITAN CRYSTAL</h1>
+
+        <div id="step-L" class="card">
+            <div class="title">1. LEFT HAND (Anchor)</div>
+            <div class="desc">Pinch Thumb & Index to lock the start point.</div>
+        </div>
+
+        <div id="step-R" class="card">
+            <div class="title">2. RIGHT HAND (Stretch)</div>
+            <div class="desc">Pinch & Drag Right Hand to set size.</div>
+        </div>
+
+        <div id="step-U" class="card">
+            <div class="title">3. LIFT UP (Height)</div>
+            <div class="desc">Raise Right Hand higher than Left Hand.</div>
+        </div>
+        
+        <div id="step-B" class="card">
+            <div class="title">4. RELEASE (Build)</div>
+            <div class="desc">Let go of Right Hand to solidify blocks.</div>
+        </div>
+
+        <div class="metrics">
+            BLOCKS BUILT: <span id="blk-cnt">0</span><br>
+            STATUS: <span id="sys-stat" style="color:orange">WAITING...</span>
+        </div>
+
+        <button id="btn-clr" onclick="resetWorld()">CLEAR BLOCKS</button>
+
+        <div id="cam-box"><canvas id="debug"></canvas></div>
+    </div>
+
+    <canvas id="c"></canvas>
+    <video id="hidden-vid" playsinline muted></video>
+
+    <script>
+        // --- 1. SETTINGS ---
+        const MAX_BLOCKS = 20000; // High capacity for lag-free building
+        const SMOOTHING = 0.12;   // Balance between smooth and fast
+        
+        // --- 2. HIGH-RES RENDERER ---
+        const canvas = document.querySelector('#c');
+        const renderer = new THREE.WebGLRenderer({
+            canvas, 
+            antialias: true,       
+            powerPreference: "high-performance"
+        });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Fixes Blur
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        // SCENE
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0a0c);
+        scene.fog = new THREE.Fog(0x0a0a0c, 10, 100);
+
+        // CAMERA 
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 1000);
+        camera.position.set(12, 18, 18);
+        camera.lookAt(0, 0, 0);
+
+        // LIGHTING
+        const ambLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
+        scene.add(ambLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        dirLight.position.set(15, 25, 15);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048; 
+        dirLight.shadow.mapSize.height = 2048;
+        scene.add(dirLight);
+
+        // GRID
+        const grid = new THREE.GridHelper(80, 80, 0x333333, 0x111111);
+        scene.add(grid);
+
+        // --- 3. OBJECTS ---
+        // InstancedMesh (Lag-Free)
+        const geometry = new THREE.BoxGeometry(1, 1, 1);
+        const material = new THREE.MeshPhysicalMaterial({
+            color: 0x00aaff,
+            metalness: 0.1, roughness: 0.2, clearcoat: 0.5, clearcoatRoughness: 0.1
+        });
+        const meshSystem = new THREE.InstancedMesh(geometry, material, MAX_BLOCKS);
+        meshSystem.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        meshSystem.receiveShadow = true;
+        meshSystem.castShadow = true;
+        scene.add(meshSystem);
+
+        const dummy = new THREE.Object3D();
+        let blockIndex = 0;
+
+        // Cursors
+        const curGeo = new THREE.SphereGeometry(0.3, 32, 32);
+        const curL = new THREE.Mesh(curGeo, new THREE.MeshBasicMaterial({color: 0x00ff88}));
+        const curR = new THREE.Mesh(curGeo, new THREE.MeshBasicMaterial({color: 0xff0055}));
+        scene.add(curL); scene.add(curR);
+
+        // Preview Box
+        const preview = new THREE.Mesh(
+            new THREE.BoxGeometry(1,1,1),
+            new THREE.MeshBasicMaterial({color: 0xffaa00, wireframe: true, transparent:true, opacity:0.4})
+        );
+        preview.visible = false;
+        scene.add(preview);
+
+        // --- 4. LOGIC ENGINE ---
+        let hands = [{v:false,x:0,z:0,y:0,p:false,sx:0,sy:0}, {v:false,x:0,z:0,y:0,p:false,sx:0,sy:0}];
+        let anchor = null;
+        let isProcessing = false;
+
+        // Refs
+        const cards = [document.getElementById('step-L'), document.getElementById('step-R'), document.getElementById('step-U'), document.getElementById('step-B')];
+        const ctx = document.getElementById('debug').getContext('2d');
+        const raycaster = new THREE.Raycaster();
+        const plane = new THREE.Plane(new THREE.Vector3(0,1,0), 0);
+
+        function updateState(results) {
+            ctx.clearRect(0,0,300,150);
+            ctx.drawImage(results.image, 0,0,300,150);
+            
+            const detected = results.multiHandLandmarks || [];
+            hands[0].v = false; hands[1].v = false;
+
+            cards.forEach(c => c.className = 'card');
+
+            for(let i=0; i<detected.length; i++) {
+                if(i>1) break;
+                const lm = detected[i];
+                const h = hands[i];
+                h.v = true;
+
+                // Pinch Check
+                const pinchDist = Math.hypot(lm[8].x - lm[4].x, lm[8].y - lm[4].y);
+                h.p = pinchDist < 0.05;
+
+                // Smooth Coords
+                const targetX = (1 - lm[8].x) * 2 - 1;
+                const targetY = -(lm[8].y * 2 - 1);
+                h.sx += (targetX - h.sx) * SMOOTHING;
+                h.sy += (targetY - h.sy) * SMOOTHING;
+                h.y = lm[8].y;
+
+                // Raycast
+                raycaster.setFromCamera(new THREE.Vector2(h.sx, h.sy), camera);
+                const target = new THREE.Vector3();
+                raycaster.ray.intersectPlane(plane, target);
+                if(target) { h.x = target.x; h.z = target.z; }
+
+                // Visuals
+                const cur = (i===0) ? curL : curR;
+                cur.position.set(h.x, 0, h.z);
+                cur.visible = true;
+                cur.scale.setScalar(h.p ? 1.5 : 1.0);
+            }
+
+            // GAMEPLAY LOGIC
+            const L = hands[0];
+            const R = hands[1];
+
+            if(L.v && L.p) {
+                cards[0].classList.add('active');
+                if(!anchor) anchor = new THREE.Vector3(Math.round(L.x), 0, Math.round(L.z));
+
+                if(R.v && R.p) {
+                    const ax = anchor.x; const az = anchor.z;
+                    const bx = Math.round(R.x); const bz = Math.round(R.z);
+
+                    // HEIGHT LOGIC (Screen Y Difference)
+                    let hDiff = (L.y - R.y) * 15;
+                    let height = Math.max(1, Math.round(hDiff));
+                    if(hDiff < -0.2) height = 1;
+
+                    if(height > 1) cards[2].classList.add('active-r');
+                    else cards[1].classList.add('active-r');
+
+                    const minX = Math.min(ax, bx); const maxX = Math.max(ax, bx);
+                    const minZ = Math.min(az, bz); const maxZ = Math.max(az, bz);
+                    const w = Math.abs(maxX - minX) + 1;
+                    const d = Math.abs(maxZ - minZ) + 1;
+
+                    preview.position.set((minX+maxX)/2, height/2 - 0.5, (minZ+maxZ)/2);
+                    preview.scale.set(w, height, d);
+                    preview.visible = true;
+                } else {
+                    if(preview.visible) {
+                        commitBuild(preview.position, preview.scale);
+                        preview.visible = false;
+                        cards[3].classList.add('active');
+                    }
+                }
+            } else {
+                anchor = null;
+                preview.visible = false;
+            }
+        }
+
+        function commitBuild(pos, scale) {
+            const minX = pos.x - scale.x/2 + 0.5;
+            const maxX = pos.x + scale.x/2 - 0.5;
+            const maxY = scale.y - 1;
+            const minZ = pos.z - scale.z/2 + 0.5;
+            const maxZ = pos.z + scale.z/2 - 0.5;
+
+            for(let x=Math.round(minX); x<=Math.round(maxX); x++) {
+                for(let y=0; y<=Math.round(maxY); y++) {
+                    for(let z=Math.round(minZ); z<=Math.round(maxZ); z++) {
+                        if(blockIndex < MAX_BLOCKS) {
+                            dummy.position.set(x, y+0.5, z);
+                            dummy.updateMatrix();
+                            meshSystem.setMatrixAt(blockIndex++, dummy.matrix);
+                        }
+                    }
+                }
+            }
+            meshSystem.instanceMatrix.needsUpdate = true;
+            document.getElementById('blk-cnt').innerText = blockIndex;
+        }
+
+        function resetWorld() {
+            blockIndex = 0;
+            for(let i=0; i<MAX_BLOCKS; i++) {
+                dummy.position.set(0, -10000, 0);
+                dummy.updateMatrix();
+                meshSystem.setMatrixAt(i, dummy.matrix);
+            }
+            meshSystem.instanceMatrix.needsUpdate = true;
+            document.getElementById('blk-cnt').innerText = 0;
+        }
+
+        // --- 5. INITIALIZATION ---
+        const vid = document.getElementById('hidden-vid');
+        
+        async function initApp() {
+            document.getElementById('start-overlay').style.display = 'none';
+            document.getElementById('sys-stat').innerText = "STARTING...";
+
+            try {
+                // Low Res Camera for Speed
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: 320, height: 240, frameRate: { ideal: 30 } }
+                });
+                vid.srcObject = stream;
+                await new Promise(r => vid.onloadedmetadata = r);
+                vid.play();
+
+                // AI
+                const handsAI = new Hands({locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+                handsAI.setOptions({
+                    maxNumHands: 2,
+                    modelComplexity: 0, // Lite Model
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+                handsAI.onResults((res) => {
+                    isProcessing = false;
+                    updateState(res);
+                });
+
+                document.getElementById('sys-stat').innerText = "RUNNING";
+                document.getElementById('sys-stat').style.color = "#00ff88";
+
+                // Throttled Loop (Prevents Freeze)
+                const loop = () => {
+                    if(!isProcessing && vid.readyState >= 2) {
+                        isProcessing = true;
+                        handsAI.send({image: vid});
+                    }
+                    setTimeout(loop, 60); // ~15 FPS cap for AI
+                };
+                loop();
+
+                const animate = () => {
+                    requestAnimationFrame(animate);
+                    renderer.render(scene, camera);
+                };
+                animate();
+
+            } catch(e) {
+                alert("Error: " + e.message);
+                document.getElementById('sys-stat').innerText = "ERROR";
+                document.getElementById('sys-stat').style.color = "red";
+            }
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth/window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
